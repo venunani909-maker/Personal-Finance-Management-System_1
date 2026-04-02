@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Transactions – FinanceTrack</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="layout">
+    <aside class="sidebar">
+        <div class="sidebar-logo">💰 FinanceTrack</div>
+        <nav>
+            <a href="dashboard.html">📊 Dashboard</a>
+            <a href="transactions.html" class="active">💳 Transactions</a>
+            <a href="budget.html">📋 Budgets</a>
+            <a href="goals.html">🎯 Goals</a>
+        </nav>
+        <div class="sidebar-footer">
+            <div class="user-name" id="userName"></div>
+            <div class="user-email" id="userEmail"></div>
+            <button class="btn btn-sm mt-3" onclick="logout()" style="background:rgba(255,255,255,0.12);color:white;width:100%">Sign Out</button>
+        </div>
+    </aside>
+
+    <main class="main">
+        <div class="page-header flex-between">
+            <div>
+                <h1>Transactions</h1>
+                <p>Track all your income and expenses</p>
+            </div>
+            <button class="btn btn-primary" onclick="openModal()">+ Add Transaction</button>
+        </div>
+
+        <div id="alert" class="alert"></div>
+
+        <!-- Summary bar -->
+        <div class="summary-bar mb-4">
+            <div class="summary-item">
+                <div class="label">Total Income</div>
+                <div class="value amount-income" id="sumIncome">₹0</div>
+            </div>
+            <div class="summary-item">
+                <div class="label">Total Expenses</div>
+                <div class="value amount-expense" id="sumExpense">₹0</div>
+            </div>
+            <div class="summary-item">
+                <div class="label">Net Balance</div>
+                <div class="value" id="sumNet">₹0</div>
+            </div>
+        </div>
+
+        <!-- Filters -->
+        <div class="card mb-4">
+            <div class="form-row" style="align-items:flex-end;gap:12px">
+                <div class="form-group" style="margin-bottom:0">
+                    <label>Type</label>
+                    <select id="filterType" onchange="renderTable()">
+                        <option value="">All Types</option>
+                        <option value="income">Income</option>
+                        <option value="expense">Expense</option>
+                    </select>
+                </div>
+                <div class="form-group" style="margin-bottom:0">
+                    <label>Category</label>
+                    <select id="filterCategory" onchange="renderTable()">
+                        <option value="">All Categories</option>
+                    </select>
+                </div>
+                <div class="form-group" style="margin-bottom:0">
+                    <label>Search</label>
+                    <input type="text" id="filterSearch" placeholder="Search description..." oninput="renderTable()">
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Date</th>
+                            <th>Description</th>
+                            <th>Category</th>
+                            <th>Type</th>
+                            <th class="text-right">Amount</th>
+                            <th class="text-right">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="txTable">
+                        <tr><td colspan="6" class="text-center text-muted" style="padding:32px">Loading...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </main>
+</div>
+
+<!-- Transaction Modal -->
+<div class="modal-overlay" id="txModal">
+    <div class="modal">
+        <h2 id="modalTitle">Add Transaction</h2>
+        <form onsubmit="saveTransaction(event)">
+            <input type="hidden" id="txId">
+            <div class="form-row">
+                <div class="form-group">
+                    <label>Type</label>
+                    <select id="txType" required onchange="updateCategoryOptions()">
+                        <option value="expense">Expense</option>
+                        <option value="income">Income</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Amount (₹)</label>
+                    <input type="number" id="txAmount" step="0.01" min="0.01" placeholder="0.00" required>
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label>Category</label>
+                    <select id="txCategory" required></select>
+                </div>
+                <div class="form-group">
+                    <label>Date</label>
+                    <input type="date" id="txDate" required>
+                </div>
+            </div>
+            <div class="form-group">
+                <label>Description <span class="text-muted">(optional)</span></label>
+                <input type="text" id="txDesc" placeholder="Add a note...">
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
+                <button type="submit" class="btn btn-primary" id="saveTxBtn">Save Transaction</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script src="js/app.js"></script>
+<script>
+let transactions = [];
+
+const INCOME_CATEGORIES = ['Salary', 'Freelance', 'Investment', 'Business', 'Gift', 'Other'];
+const EXPENSE_CATEGORIES = [...CATEGORIES];
+
+function updateCategoryOptions() {
+    const type = document.getElementById('txType').value;
+    const sel = document.getElementById('txCategory');
+    const cats = type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+    sel.innerHTML = cats.map(c => `<option value="${c}">${c}</option>`).join('');
+}
+
+async function loadTransactions() {
+    const user = await checkAuth();
+    if (!user) return;
+    setUserInfo(user);
+
+    // Populate filter category
+    const filterCat = document.getElementById('filterCategory');
+    [...CATEGORIES, ...INCOME_CATEGORIES].filter((v,i,a) => a.indexOf(v) === i).forEach(c => {
+        filterCat.innerHTML += `<option value="${c}">${c}</option>`;
+    });
+
+    updateCategoryOptions();
+
+    try {
+        const res = await apiFetch('/transactions');
+        transactions = await res.json();
+        renderTable();
+    } catch { showAlert('alert', 'Failed to load transactions'); }
+}
+
+function renderTable() {
+    const typeFilter = document.getElementById('filterType').value;
+    const catFilter = document.getElementById('filterCategory').value;
+    const search = document.getElementById('filterSearch').value.toLowerCase();
+
+    const filtered = transactions.filter(t =>
+        (!typeFilter || t.type === typeFilter) &&
+        (!catFilter || t.category === catFilter) &&
+        (!search || (t.description || '').toLowerCase().includes(search) || t.category.toLowerCase().includes(search))
+    );
+
+    // Update summary
+    const totalIncome = filtered.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
+    const totalExpense = filtered.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
+    document.getElementById('sumIncome').textContent = formatCurrency(totalIncome);
+    document.getElementById('sumExpense').textContent = formatCurrency(totalExpense);
+    const net = totalIncome - totalExpense;
+    const netEl = document.getElementById('sumNet');
+    netEl.textContent = formatCurrency(net);
+    netEl.style.color = net >= 0 ? '#34d399' : '#fb7185';
+
+    const tbody = document.getElementById('txTable');
+    if (filtered.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="empty-icon">💳</div><p>No transactions found</p></div></td></tr>';
+        return;
+    }
+    tbody.innerHTML = filtered.map(t => `
+        <tr>
+            <td>${formatDate(t.transactionDate)}</td>
+            <td>${t.description || '<span class="text-muted">—</span>'}</td>
+            <td>${t.category}</td>
+            <td><span class="badge badge-${t.type}">${t.type}</span></td>
+            <td class="text-right amount-${t.type}">${t.type === 'income' ? '+' : '-'}${formatCurrency(t.amount)}</td>
+            <td class="text-right">
+                <button class="btn btn-outline btn-sm" onclick="editTransaction(${t.id})">Edit</button>
+                <button class="btn btn-danger btn-sm" onclick="deleteTransaction(${t.id})">Delete</button>
+            </td>
+        </tr>`).join('');
+}
+
+function openModal(tx = null) {
+    document.getElementById('txId').value = tx ? tx.id : '';
+    document.getElementById('modalTitle').textContent = tx ? 'Edit Transaction' : 'Add Transaction';
+    document.getElementById('txType').value = tx ? tx.type : 'expense';
+    updateCategoryOptions();
+    document.getElementById('txAmount').value = tx ? tx.amount : '';
+    document.getElementById('txCategory').value = tx ? tx.category : '';
+    document.getElementById('txDate').value = tx ? tx.transactionDate : new Date().toISOString().split('T')[0];
+    document.getElementById('txDesc').value = tx ? (tx.description || '') : '';
+    document.getElementById('txModal').classList.add('open');
+}
+
+function closeModal() { document.getElementById('txModal').classList.remove('open'); }
+
+function editTransaction(id) {
+    const tx = transactions.find(t => t.id === id);
+    if (tx) openModal(tx);
+}
+
+async function deleteTransaction(id) {
+    if (!confirm('Delete this transaction?')) return;
+    try {
+        const res = await apiFetch(`/transactions/${id}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (data.success) {
+            transactions = transactions.filter(t => t.id !== id);
+            renderTable();
+            showAlert('alert', 'Transaction deleted successfully', 'success');
+        }
+    } catch { showAlert('alert', 'Failed to delete transaction'); }
+}
+
+async function saveTransaction(e) {
+    e.preventDefault();
+    const id = document.getElementById('txId').value;
+    const btn = document.getElementById('saveTxBtn');
+    btn.disabled = true;
+
+    const body = JSON.stringify({
+        type: document.getElementById('txType').value,
+        amount: parseFloat(document.getElementById('txAmount').value),
+        category: document.getElementById('txCategory').value,
+        transactionDate: document.getElementById('txDate').value,
+        description: document.getElementById('txDesc').value
+    });
+
+    const path = id ? `/transactions/${id}` : '/transactions';
+    const method = id ? 'PUT' : 'POST';
+
+    try {
+        const res = await apiFetch(path, { method, body });
+        const saved = await res.json();
+        if (res.ok) {
+            if (id) { transactions = transactions.map(t => t.id === saved.id ? saved : t); }
+            else { transactions.unshift(saved); }
+            renderTable();
+            closeModal();
+            showAlert('alert', id ? 'Transaction updated' : 'Transaction added', 'success');
+        } else {
+            showAlert('alert', saved.error || 'Failed to save');
+        }
+    } catch { showAlert('alert', 'Failed to save transaction'); }
+    btn.disabled = false;
+}
+
+loadTransactions();
+</script>
+</body>
+</html>

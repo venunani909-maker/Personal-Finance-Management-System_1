@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Goals – FinanceTrack</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="layout">
+    <aside class="sidebar">
+        <div class="sidebar-logo">💰 FinanceTrack</div>
+        <nav>
+            <a href="dashboard.html">📊 Dashboard</a>
+            <a href="transactions.html">💳 Transactions</a>
+            <a href="budget.html">📋 Budgets</a>
+            <a href="goals.html" class="active">🎯 Goals</a>
+        </nav>
+        <div class="sidebar-footer">
+            <div class="user-name" id="userName"></div>
+            <div class="user-email" id="userEmail"></div>
+            <button class="btn btn-sm mt-3" onclick="logout()" style="background:rgba(255,255,255,0.12);color:white;width:100%">Sign Out</button>
+        </div>
+    </aside>
+
+    <main class="main">
+        <div class="page-header flex-between">
+            <div>
+                <h1>Savings Goals</h1>
+                <p>Set targets and track your progress</p>
+            </div>
+            <button class="btn btn-primary" onclick="openModal()">+ New Goal</button>
+        </div>
+
+        <div id="alert" class="alert"></div>
+
+        <!-- Summary -->
+        <div class="summary-bar mb-4">
+            <div class="summary-item">
+                <div class="label">Active Goals</div>
+                <div class="value" style="color:#a5b4fc" id="countActive">0</div>
+            </div>
+            <div class="summary-item">
+                <div class="label">Completed</div>
+                <div class="value amount-income" id="countCompleted">0</div>
+            </div>
+            <div class="summary-item">
+                <div class="label">Total Saved</div>
+                <div class="value" style="color:#fcd34d" id="totalSaved">₹0</div>
+            </div>
+        </div>
+
+        <div class="tabs">
+            <button class="tab-btn active" onclick="filterGoals('all')">All</button>
+            <button class="tab-btn" onclick="filterGoals('active')">Active</button>
+            <button class="tab-btn" onclick="filterGoals('completed')">Completed</button>
+        </div>
+
+        <div id="goalsList"></div>
+    </main>
+</div>
+
+<!-- Add/Edit Goal Modal -->
+<div class="modal-overlay" id="goalModal">
+    <div class="modal">
+        <h2 id="goalModalTitle">New Savings Goal</h2>
+        <form onsubmit="saveGoal(event)">
+            <input type="hidden" id="goalId">
+            <div class="form-group">
+                <label>Goal Title</label>
+                <input type="text" id="goalTitle" placeholder="e.g. Emergency Fund, New Car..." required>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label>Target Amount (₹)</label>
+                    <input type="number" id="goalTarget" step="0.01" min="1" placeholder="0.00" required>
+                </div>
+                <div class="form-group">
+                    <label>Amount Saved (₹)</label>
+                    <input type="number" id="goalCurrent" step="0.01" min="0" value="0" placeholder="0.00">
+                </div>
+            </div>
+            <div class="form-group">
+                <label>Target Date <span class="text-muted">(optional)</span></label>
+                <input type="date" id="goalDeadline">
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
+                <button type="submit" class="btn btn-primary" id="goalSaveBtn">Create Goal</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Update Progress Modal -->
+<div class="modal-overlay" id="progressModal">
+    <div class="modal">
+        <h2>Update Progress</h2>
+        <p class="text-muted fs-sm mb-3" id="progressGoalName"></p>
+        <input type="hidden" id="progressGoalId">
+        <div class="form-group">
+            <label>Current Amount Saved ($)</label>
+            <input type="number" id="progressAmount" step="0.01" min="0" placeholder="0.00" required>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="btn btn-outline" onclick="closeProgressModal()">Cancel</button>
+            <button type="button" class="btn btn-primary" onclick="updateProgress()">Update Progress</button>
+        </div>
+    </div>
+</div>
+
+<script src="js/app.js"></script>
+<script>
+let goals = [];
+let currentFilter = 'all';
+
+async function loadGoals() {
+    const user = await checkAuth();
+    if (!user) return;
+    setUserInfo(user);
+    try {
+        const res = await apiFetch('/goals');
+        goals = await res.json();
+        renderGoals();
+    } catch { showAlert('alert', 'Failed to load goals'); }
+}
+
+function filterGoals(filter) {
+    currentFilter = filter;
+    document.querySelectorAll('.tab-btn').forEach((b, i) => {
+        b.classList.toggle('active', ['all','active','completed'][i] === filter);
+    });
+    renderGoals();
+}
+
+function renderGoals() {
+    const filtered = goals.filter(g => currentFilter === 'all' || g.status === currentFilter);
+
+    // Update summary
+    document.getElementById('countActive').textContent = goals.filter(g => g.status === 'active').length;
+    document.getElementById('countCompleted').textContent = goals.filter(g => g.status === 'completed').length;
+    document.getElementById('totalSaved').textContent = formatCurrency(goals.reduce((s, g) => s + g.currentAmount, 0));
+
+    const container = document.getElementById('goalsList');
+    if (filtered.length === 0) {
+        container.innerHTML = '<div class="card"><div class="empty-state"><div class="empty-icon">🎯</div><p>No goals found. Create one to start saving!</p></div></div>';
+        return;
+    }
+
+    container.innerHTML = filtered.map(g => {
+        const pct = g.targetAmount > 0 ? Math.min((g.currentAmount / g.targetAmount) * 100, 100) : 0;
+        const cls = pct >= 100 ? 'safe' : pct >= 50 ? 'warn' : 'safe';
+        const daysLeft = g.deadline ? Math.ceil((new Date(g.deadline) - new Date()) / (1000*60*60*24)) : null;
+        const remaining = Math.max(g.targetAmount - g.currentAmount, 0);
+
+        return `
+        <div class="goal-card">
+            <div class="goal-header">
+                <div>
+                    <div class="goal-title">${g.title}</div>
+                    <div class="goal-amounts">${formatCurrency(g.currentAmount)} saved of ${formatCurrency(g.targetAmount)}</div>
+                </div>
+                <div class="flex gap-2">
+                    <span class="badge badge-${g.status}">${g.status}</span>
+                    ${g.status === 'active' ? `<button class="btn btn-outline btn-sm" onclick="openProgressModal(${g.id}, ${g.currentAmount}, '${g.title.replace(/'/g,"\\'")}')">+ Update</button>` : ''}
+                    <button class="btn btn-outline btn-sm" onclick="openEditModal(${g.id})">Edit</button>
+                    <button class="btn btn-danger btn-sm" onclick="deleteGoal(${g.id})">✕</button>
+                </div>
+            </div>
+            <div class="progress-bar">
+                <div class="progress-fill ${pct >= 100 ? 'safe' : pct >= 80 ? 'warn' : 'safe'}" style="width:${pct}%"></div>
+            </div>
+            <div class="flex-between mt-2">
+                <span class="text-muted fs-sm">${Math.round(pct)}% complete · ${formatCurrency(remaining)} to go</span>
+                ${daysLeft !== null ? `<span class="text-muted fs-sm">${daysLeft > 0 ? daysLeft + ' days left' : daysLeft === 0 ? 'Due today' : 'Deadline passed'}</span>` : ''}
+            </div>
+            ${g.deadline ? `<div class="goal-deadline">🗓 Target date: ${formatDate(g.deadline)}</div>` : ''}
+        </div>`;
+    }).join('');
+}
+
+function openModal() {
+    document.getElementById('goalId').value = '';
+    document.getElementById('goalModalTitle').textContent = 'New Savings Goal';
+    document.getElementById('goalSaveBtn').textContent = 'Create Goal';
+    document.getElementById('goalTitle').value = '';
+    document.getElementById('goalTarget').value = '';
+    document.getElementById('goalCurrent').value = '0';
+    document.getElementById('goalDeadline').value = '';
+    document.getElementById('goalModal').classList.add('open');
+}
+
+function openEditModal(id) {
+    const g = goals.find(g => g.id === id);
+    if (!g) return;
+    document.getElementById('goalId').value = g.id;
+    document.getElementById('goalModalTitle').textContent = 'Edit Goal';
+    document.getElementById('goalSaveBtn').textContent = 'Save Changes';
+    document.getElementById('goalTitle').value = g.title;
+    document.getElementById('goalTarget').value = g.targetAmount;
+    document.getElementById('goalCurrent').value = g.currentAmount;
+    document.getElementById('goalDeadline').value = g.deadline || '';
+    document.getElementById('goalModal').classList.add('open');
+}
+
+function closeModal() { document.getElementById('goalModal').classList.remove('open'); }
+
+function openProgressModal(id, current, name) {
+    document.getElementById('progressGoalId').value = id;
+    document.getElementById('progressAmount').value = current;
+    document.getElementById('progressGoalName').textContent = name;
+    document.getElementById('progressModal').classList.add('open');
+}
+function closeProgressModal() { document.getElementById('progressModal').classList.remove('open'); }
+
+async function saveGoal(e) {
+    e.preventDefault();
+    const id = document.getElementById('goalId').value;
+    const body = {
+        title: document.getElementById('goalTitle').value,
+        targetAmount: parseFloat(document.getElementById('goalTarget').value),
+        currentAmount: parseFloat(document.getElementById('goalCurrent').value) || 0,
+        deadline: document.getElementById('goalDeadline').value || null
+    };
+
+    const url = id ? `/goals/${id}` : `/goals`;
+    const method = id ? 'PUT' : 'POST';
+
+    try {
+        const res = await apiFetch(url, { method, body: JSON.stringify(body) });
+        const saved = await res.json();
+        if (res.ok) {
+            if (id) { goals = goals.map(g => g.id === saved.id ? saved : g); }
+            else { goals.unshift(saved); }
+            renderGoals();
+            closeModal();
+            showAlert('alert', id ? 'Goal updated' : 'Goal created', 'success');
+        } else {
+            showAlert('alert', saved.error || 'Failed to save goal');
+        }
+    } catch { showAlert('alert', 'Failed to save goal'); }
+}
+
+async function updateProgress() {
+    const id = document.getElementById('progressGoalId').value;
+    const amount = parseFloat(document.getElementById('progressAmount').value);
+    try {
+        const res = await apiFetch(`/goals/${id}`, {
+            method: 'PUT',
+            body: JSON.stringify({ currentAmount: amount })
+        });
+        const updated = await res.json();
+        if (res.ok) {
+            goals = goals.map(g => g.id === updated.id ? updated : g);
+            renderGoals();
+            closeProgressModal();
+            showAlert('alert', updated.status === 'completed' ? '🎉 Goal completed!' : 'Progress updated', 'success');
+        }
+    } catch { showAlert('alert', 'Failed to update progress'); }
+}
+
+async function deleteGoal(id) {
+    if (!confirm('Delete this goal?')) return;
+    try {
+        const res = await apiFetch(`/goals/${id}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (data.success) {
+            goals = goals.filter(g => g.id !== id);
+            renderGoals();
+            showAlert('alert', 'Goal deleted', 'success');
+        }
+    } catch { showAlert('alert', 'Failed to delete goal'); }
+}
+
+loadGoals();
+</script>
+</body>
+</html>

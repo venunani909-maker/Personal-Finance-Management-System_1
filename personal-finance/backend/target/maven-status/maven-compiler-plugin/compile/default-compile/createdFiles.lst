@@ -1,0 +1,17 @@
+com\finance\repositories\GoalRepository.class
+com\finance\FinanceApplication.class
+com\finance\controllers\GoalController.class
+com\finance\models\Transaction.class
+com\finance\controllers\DashboardController.class
+com\finance\models\Budget.class
+com\finance\models\User.class
+com\finance\config\SessionStore.class
+com\finance\controllers\AuthController.class
+com\finance\config\SecurityConfig.class
+com\finance\controllers\BudgetController.class
+com\finance\repositories\UserRepository.class
+com\finance\controllers\TransactionController.class
+com\finance\models\Goal.class
+com\finance\repositories\TransactionRepository.class
+com\finance\repositories\BudgetRepository.class
+com\finance\config\CorsConfig.class

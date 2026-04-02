@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Budgets – FinanceTrack</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+<div class="layout">
+    <aside class="sidebar">
+        <div class="sidebar-logo">💰 FinanceTrack</div>
+        <nav>
+            <a href="dashboard.html">📊 Dashboard</a>
+            <a href="transactions.html">💳 Transactions</a>
+            <a href="budget.html" class="active">📋 Budgets</a>
+            <a href="goals.html">🎯 Goals</a>
+        </nav>
+        <div class="sidebar-footer">
+            <div class="user-name" id="userName"></div>
+            <div class="user-email" id="userEmail"></div>
+            <button class="btn btn-sm mt-3" onclick="logout()" style="background:rgba(255,255,255,0.12);color:white;width:100%">Sign Out</button>
+        </div>
+    </aside>
+
+    <main class="main">
+        <div class="page-header flex-between">
+            <div>
+                <h1>Budgets</h1>
+                <p>Set monthly spending limits and track usage</p>
+            </div>
+            <div class="flex gap-2">
+                <select id="monthSelect" onchange="loadBudgets()" class="btn btn-outline" style="padding:8px 12px"></select>
+                <select id="yearSelect" onchange="loadBudgets()" class="btn btn-outline" style="padding:8px 12px"></select>
+                <button class="btn btn-primary" onclick="openModal()">+ Set Budget</button>
+            </div>
+        </div>
+
+        <div id="alert" class="alert"></div>
+
+        <!-- Summary -->
+        <div class="summary-bar mb-4">
+            <div class="summary-item">
+                <div class="label">Total Budgeted</div>
+                <div class="value" style="color:#a5b4fc" id="totalBudget">₹0</div>
+            </div>
+            <div class="summary-item">
+                <div class="label">Total Spent</div>
+                <div class="value amount-expense" id="totalSpent">₹0</div>
+            </div>
+            <div class="summary-item">
+                <div class="label">Remaining</div>
+                <div class="value amount-income" id="totalRemaining">₹0</div>
+            </div>
+        </div>
+
+        <div class="grid-2">
+            <div id="budgetList"></div>
+            <div class="card">
+                <div class="card-title">Budget vs Spent</div>
+                <div class="chart-container" id="chartWrap">
+                    <canvas id="budgetChart"></canvas>
+                </div>
+            </div>
+        </div>
+    </main>
+</div>
+
+<!-- Budget Modal -->
+<div class="modal-overlay" id="budgetModal">
+    <div class="modal">
+        <h2>Set Budget</h2>
+        <form onsubmit="saveBudget(event)">
+            <div class="form-group">
+                <label>Category</label>
+                <select id="budgetCategory" required></select>
+            </div>
+            <div class="form-group">
+                <label>Budget Amount (₹)</label>
+                <input type="number" id="budgetAmount" step="0.01" min="1" placeholder="0.00" required>
+            </div>
+            <p class="text-muted fs-sm mb-3">Budget will be set for the selected month/year.</p>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
+                <button type="submit" class="btn btn-primary">Save Budget</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script src="js/app.js"></script>
+<script>
+let budgets = [];
+let budgetChart;
+
+function initSelects() {
+    const now = new Date();
+    const monthSel = document.getElementById('monthSelect');
+    const yearSel = document.getElementById('yearSelect');
+    const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+    months.forEach((m, i) => monthSel.innerHTML += `<option value="${i+1}" ${i+1 === now.getMonth()+1 ? 'selected' : ''}>${m}</option>`);
+    for (let y = now.getFullYear(); y >= now.getFullYear() - 2; y--)
+        yearSel.innerHTML += `<option value="${y}" ${y === now.getFullYear() ? 'selected' : ''}>${y}</option>`;
+
+    const catSel = document.getElementById('budgetCategory');
+    CATEGORIES.forEach(c => catSel.innerHTML += `<option value="${c}">${c}</option>`);
+}
+
+async function loadBudgets() {
+    const month = document.getElementById('monthSelect').value;
+    const year = document.getElementById('yearSelect').value;
+    try {
+        const res = await apiFetch(`/budgets?month=${month}&year=${year}`);
+        budgets = await res.json();
+        renderBudgets();
+    } catch { showAlert('alert', 'Failed to load budgets'); }
+}
+
+function renderBudgets() {
+    const totalBudget = budgets.reduce((s, b) => s + b.amount, 0);
+    const totalSpent = budgets.reduce((s, b) => s + b.spent, 0);
+    document.getElementById('totalBudget').textContent = formatCurrency(totalBudget);
+    document.getElementById('totalSpent').textContent = formatCurrency(totalSpent);
+    document.getElementById('totalRemaining').textContent = formatCurrency(Math.max(totalBudget - totalSpent, 0));
+
+    const container = document.getElementById('budgetList');
+    if (budgets.length === 0) {
+        container.innerHTML = '<div class="card"><div class="empty-state"><div class="empty-icon">📋</div><p>No budgets set for this month.<br>Click "+ Set Budget" to get started.</p></div></div>';
+    } else {
+        container.innerHTML = budgets.map(b => {
+            const pct = b.amount > 0 ? Math.min((b.spent / b.amount) * 100, 100) : 0;
+            const cls = pct >= 100 ? 'over' : pct >= 80 ? 'warn' : 'safe';
+            const statusColor = pct >= 100 ? '#fb7185' : pct >= 80 ? '#fcd34d' : '#34d399';
+            return `
+            <div class="budget-card">
+                <div class="flex-between mb-3">
+                    <div>
+                        <div class="fw-600">${b.category}</div>
+                        <div class="text-muted fs-sm">${formatCurrency(b.spent)} spent of ${formatCurrency(b.amount)}</div>
+                    </div>
+                    <div class="flex gap-2">
+                        <span style="font-weight:700;color:${statusColor};font-size:0.9rem">${Math.round(pct)}%</span>
+                        <button class="btn btn-danger btn-sm" onclick="deleteBudget(${b.id})" title="Delete">✕</button>
+                    </div>
+                </div>
+                <div class="progress-bar">
+                    <div class="progress-fill ${cls}" style="width:${pct}%"></div>
+                </div>
+                <div class="flex-between mt-2">
+                    <span class="text-muted fs-sm">Remaining: <strong>${formatCurrency(Math.max(b.amount - b.spent, 0))}</strong></span>
+                    ${pct >= 100 ? '<span style="color:#fb7185;font-size:0.8rem;font-weight:600">⚠ Over budget</span>' : ''}
+                </div>
+            </div>`;
+        }).join('');
+    }
+
+    // Chart
+    if (budgetChart) budgetChart.destroy();
+    const chartWrap = document.getElementById('chartWrap');
+    if (budgets.length === 0) {
+        chartWrap.innerHTML = '<div class="empty-state"><div class="empty-icon">📊</div><p>No data to display</p></div>';
+    } else {
+        if (!document.getElementById('budgetChart')) {
+            chartWrap.innerHTML = '<canvas id="budgetChart"></canvas>';
+        }
+        budgetChart = new Chart(document.getElementById('budgetChart'), {
+            type: 'bar',
+            data: {
+                labels: budgets.map(b => b.category),
+                datasets: [
+                    { label: 'Budget', data: budgets.map(b => b.amount), backgroundColor: 'rgba(99,102,241,0.3)', borderColor: '#6366f1', borderWidth: 2, borderRadius: 6 },
+                    { label: 'Spent',  data: budgets.map(b => b.spent),  backgroundColor: 'rgba(244,63,94,0.5)',  borderColor: '#f43f5e', borderWidth: 2, borderRadius: 6 }
+                ]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                plugins: { legend: { position: 'top', labels: { color: '#94a3b8', font: { size: 11 } } } },
+                scales: {
+                    x: { ticks: { color: '#64748b' }, grid: { color: 'rgba(255,255,255,0.05)' } },
+                    y: { beginAtZero: true, ticks: { color: '#64748b', callback: v => '₹' + v }, grid: { color: 'rgba(255,255,255,0.05)' } }
+                }
+            }
+        });
+    }
+}
+
+function openModal() {
+    document.getElementById('budgetAmount').value = '';
+    document.getElementById('budgetModal').classList.add('open');
+}
+function closeModal() { document.getElementById('budgetModal').classList.remove('open'); }
+
+async function saveBudget(e) {
+    e.preventDefault();
+    const body = {
+        category: document.getElementById('budgetCategory').value,
+        amount: parseFloat(document.getElementById('budgetAmount').value),
+        month: parseInt(document.getElementById('monthSelect').value),
+        year: parseInt(document.getElementById('yearSelect').value)
+    };
+    try {
+        const res = await apiFetch('/budgets', { method: 'POST', body: JSON.stringify(body) });
+        if (res.ok) {
+            closeModal();
+            loadBudgets();
+            showAlert('alert', 'Budget saved successfully', 'success');
+        } else {
+            const d = await res.json();
+            showAlert('alert', d.error || 'Failed to save budget');
+        }
+    } catch { showAlert('alert', 'Failed to save budget'); }
+}
+
+async function deleteBudget(id) {
+    if (!confirm('Delete this budget?')) return;
+    try {
+        const res = await apiFetch(`/budgets/${id}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (data.success) { loadBudgets(); showAlert('alert', 'Budget deleted', 'success'); }
+    } catch { showAlert('alert', 'Failed to delete budget'); }
+}
+
+async function init() {
+    const user = await checkAuth();
+    if (!user) return;
+    setUserInfo(user);
+    initSelects();
+    loadBudgets();
+}
+
+init();
+</script>
+</body>
+</html>
